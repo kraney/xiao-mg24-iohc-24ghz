@@ -40,6 +40,9 @@ static uint8_t g_txfifo[64];
 static uint16_t g_txfifo_len;
 static int g_tx_state_calls;
 static uint32_t g_rng_state = 0x13579BDFU;
+static RAIL_MultiTimer_t *g_mt;
+static bool g_mt_in_cb;
+unsigned fake_mt_fires;
 
 void fake_reset(void)
 {
@@ -58,6 +61,8 @@ void fake_reset(void)
   failPackets = 0;
   fake_sched_fail_every = 0;
   fake_sched_calls = 0;
+  g_mt = NULL;
+  fake_mt_fires = 0;
 }
 
 // ---- flash (NOR semantics: erase -> 0xFF, programming only clears bits)
@@ -90,8 +95,36 @@ int sl_gpio_set_pin_mode(const sl_gpio_t *g, sl_gpio_mode_t m, bool o)
 int sl_cli_get_argument_count(sl_cli_command_arg_t *a) { return a->argc; }
 const char *sl_cli_get_argument_string(sl_cli_command_arg_t *a, int i) { return a->argv[i]; }
 
+// ---- multitimer: one timer at a time, fired from RAIL_GetTime() (the host's
+// stand-in for the timer interrupt) once the virtual clock passes its expiry
+
+bool RAIL_ConfigMultiTimer(bool enable) { (void)enable; return true; }
+
+RAIL_Status_t RAIL_SetMultiTimer(RAIL_MultiTimer_t *tmr, RAIL_Time_t t, RAIL_TimeMode_t mode,
+                                 RAIL_MultiTimerCallback_t cb, void *cbArg)
+{
+  tmr->expiry = (mode == RAIL_TIME_DELAY) ? g_now + t : t;
+  tmr->cb = cb;
+  tmr->cbArg = cbArg;
+  tmr->armed = true;
+  g_mt = tmr;
+  return 0;
+}
+
 // ---- clock: each call advances 3 us
-uint32_t RAIL_GetTime(void) { g_now += 3; return g_now; }
+uint32_t RAIL_GetTime(void)
+{
+  g_now += 3;
+  if (g_mt != NULL && g_mt->armed && !g_mt_in_cb && (int32_t)(g_now - g_mt->expiry) >= 0) {
+    RAIL_MultiTimer_t *t = g_mt;
+    t->armed = false;
+    g_mt_in_cb = true;
+    fake_mt_fires++;
+    t->cb(t, t->expiry, t->cbArg);
+    g_mt_in_cb = false;
+  }
+  return g_now;
+}
 
 // ---- radio control
 RAIL_Status_t RAIL_Idle(RAIL_Handle_t h, RAIL_IdleMode_t m, bool w) { (void)h; (void)m; (void)w; g_rx_active = false; return 0; }

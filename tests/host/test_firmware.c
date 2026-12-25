@@ -1076,7 +1076,43 @@ static void test_tx_sched_matches_blocking(void)
   CHECK_OUT("\"mode\":\"busy\"");
   out_clear();
   cli(2, "txmode", "fast");
-  CHECK_OUT("Usage: velux txmode");
+  CHECK_OUT("Usage: velux txmode [busy|sched|isr]");
+}
+
+static void test_tx_isr_pump(void)
+{
+  g_test = "tx_isr";
+  fresh_device();
+  pair_blind_via_setkey();
+  out_clear();
+  cli(2, "txmode", "isr");
+  CHECK_OUT("\"mode\":\"isr\"");
+  g_tx_n = 0;
+  out_clear();
+  cli(2, "blind", "close");
+
+  // The main loop never pumped; every packet was queued from the timer callback
+  uint8_t s1[30], s2[28];
+  velux_build_30b_frame(0, TEST_ADDR, TEST_KEY, 0x1234, s1);
+  velux_build_28b_frame(TEST_ADDR, TEST_KEY, 0x1235, 0xC8, s2);
+  CHECK_EQ(g_tx_n, 3 * 36 + 3 * 135);
+  static const uint16_t expected_ch[3] = { 0, 5, 10 };
+  int idx = 0;
+  for (int b = 0; b < 3; b++) {
+    idx = check_subburst(idx, false, expected_ch[b], s1, 30);
+  }
+  for (int b = 0; b < 3; b++) {
+    idx = check_subburst(idx, true, expected_ch[b], s2, 28);
+  }
+  CHECK(fake_mt_fires > 0);
+  CHECK_OUT("[VELUX-TX] done isr");
+  CHECK_OUT("ok=108, err=0, pkts=108");
+  CHECK_OUT("ok=405, err=0, pkts=405");
+  CHECK_OUT("late=0, timeouts=0, start_fail=0");
+  CHECK(!strstr(g_out, "isr_pumps=0)"));
+  CHECK(!iohc_tx_busy());
+  CHECK(g_rx_active);
+  cli(2, "txmode", "busy");
 }
 
 static void test_tx_sched_failures_counted(void)
@@ -1123,6 +1159,7 @@ int main(void)
   test_pair_tx_dst_override();
   test_tx_sched_matches_blocking();
   test_tx_sched_failures_counted();
+  test_tx_isr_pump();
 
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

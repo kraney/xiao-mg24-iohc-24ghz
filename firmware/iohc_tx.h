@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #define IOHC_TX_POWER_DDBM   100   // +10 dBm
+#define IOHC_PUMP_PERIOD_US  100U  // interrupt pump period (iohc_tx_start_isr)
 
 typedef struct {
   uint32_t ok_count;
@@ -22,7 +23,8 @@ typedef struct {
   int32_t  min_slack_us;      // smallest (slot - now) when a packet was queued
   uint32_t late_count;        // packets queued at or after their slot
   uint32_t timeout_count;     // no sent/fail indication within 5 ms of the slot
-  uint32_t start_fail_count;  // RAIL_StartScheduledTx() refused
+  uint32_t start_fail_count;  // RAIL_StartScheduledTx() (or the pump timer) refused
+  uint32_t isr_pumps;         // pump calls made from the multitimer interrupt
 } IohcTxDiag_t;
 
 // PHR + PSDU with CB2 set and the CRC recomputed (pkt needs psdu_len + 1 bytes)
@@ -39,6 +41,10 @@ bool     iohc_tx_start(const uint8_t *psdu, uint16_t psdu_len, bool lpm, uint32_
 void     iohc_tx_pump(void);
 bool     iohc_tx_busy(void);
 uint32_t iohc_tx_last_total_ms(void);
+
+// Same as iohc_tx_start(), but the pump runs from a RAIL multitimer interrupt
+// every IOHC_PUMP_PERIOD_US; the caller only waits for !iohc_tx_busy().
+bool     iohc_tx_start_isr(const uint8_t *psdu, uint16_t psdu_len, bool lpm, uint32_t bursts);
 
 // Counters from the most recent transmission (either engine)
 const IohcTxDiag_t *iohc_tx_diag(void);

@@ -26,6 +26,7 @@ extern bool g_pkt_pending;
 extern bool g_rx_active;
 extern int fake_sched_fail_every;
 extern unsigned fake_sched_calls;
+extern unsigned fake_mt_fires;
 
 void fake_reset(void);
 #endif

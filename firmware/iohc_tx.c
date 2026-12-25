@@ -398,7 +398,41 @@ void iohc_tx_pump(void)
 
 bool iohc_tx_busy(void)
 {
-  return g_sched.active;
+  return *(volatile bool *)&g_sched.active;
+}
+
+// ---- Interrupt-driven pumping -------------------------------------------------
+// A RAIL multitimer fires every IOHC_PUMP_PERIOD_US while a scheduled
+// transmission is active and calls iohc_tx_pump() from its interrupt, so
+// queueing the next packet does not depend on the main loop at all.
+static RAIL_MultiTimer_t g_pump_timer;
+
+static void pump_timer_cb(RAIL_MultiTimer_t *tmr, RAIL_Time_t expected, void *arg)
+{
+  (void)tmr;
+  (void)expected;
+  (void)arg;
+  g_tx_diag.isr_pumps++;
+  iohc_tx_pump();
+  if (g_sched.active) {
+    RAIL_SetMultiTimer(&g_pump_timer, IOHC_PUMP_PERIOD_US, RAIL_TIME_DELAY, pump_timer_cb, NULL);
+  }
+}
+
+bool iohc_tx_start_isr(const uint8_t *psdu, uint16_t psdu_len, bool lpm, uint32_t bursts)
+{
+  if (!RAIL_ConfigMultiTimer(true)) {
+    return false;
+  }
+  if (!iohc_tx_start(psdu, psdu_len, lpm, bursts)) {
+    return false;
+  }
+  if (RAIL_SetMultiTimer(&g_pump_timer, IOHC_PUMP_PERIOD_US, RAIL_TIME_DELAY,
+                         pump_timer_cb, NULL) != RAIL_STATUS_NO_ERROR) {
+    // Fall back to the caller pumping; report it as a start failure
+    g_tx_diag.start_fail_count++;
+  }
+  return true;
 }
 
 uint32_t iohc_tx_last_total_ms(void)

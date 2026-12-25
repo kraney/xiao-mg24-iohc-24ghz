@@ -694,9 +694,14 @@ static void velux_start_fifo_rx(void)
 
 static uint32_t g_tx_done_count = 0;
 
-// TX engine selection (not persisted): blocking busy-wait (default) or
-// radio-timer scheduled (`velux txmode sched`), for A/B testing
-static bool g_velux_tx_sched = false;
+// TX engine selection (not persisted), for A/B testing:
+//   busy  - blocking busy-wait timing (default)
+//   sched - radio-timer scheduled, pumped by a tight loop here
+//   isr   - radio-timer scheduled, pumped from a timer interrupt while this
+//           loop deliberately does nothing useful (a starved main loop)
+typedef enum { VELUX_TX_BUSY = 0, VELUX_TX_SCHED, VELUX_TX_ISR } VeluxTxMode_t;
+static VeluxTxMode_t g_velux_tx_mode = VELUX_TX_BUSY;
+static const char *const VELUX_TX_MODE_NAMES[3] = { "busy", "sched", "isr" };
 
 // Transmit a PSDU via iohc_tx with serial logging, then restore continuous
 // 16-phase background RX so manual wall-switch presses keep the rolling
@@ -717,9 +722,8 @@ static void velux_transmit(const uint8_t *psdu, uint16_t psdu_len, bool lpm, uin
   print_hex_line(&w_rest[1], psdu_len);
 
   uint32_t total_ms;
-  if (g_velux_tx_sched) {
-    // Scheduled engine, pumped in a tight loop: timing comes from the radio
-    // timer; this loop only keeps the next packet queued
+  if (g_velux_tx_mode == VELUX_TX_SCHED) {
+    // Timing comes from the radio timer; this loop only keeps the next packet queued
     if (!iohc_tx_start(psdu, psdu_len, lpm, bursts)) {
       velux_print_error("TX engine busy");
       velux_start_fifo_rx();
@@ -727,6 +731,17 @@ static void velux_transmit(const uint8_t *psdu, uint16_t psdu_len, bool lpm, uin
     }
     while (iohc_tx_busy()) {
       iohc_tx_pump();
+    }
+    total_ms = iohc_tx_last_total_ms();
+  } else if (g_velux_tx_mode == VELUX_TX_ISR) {
+    // The pump runs from a timer interrupt; this loop never pumps
+    if (!iohc_tx_start_isr(psdu, psdu_len, lpm, bursts)) {
+      velux_print_error("TX engine busy or multitimer unavailable");
+      velux_start_fifo_rx();
+      return;
+    }
+    while (iohc_tx_busy()) {
+      (void)RAIL_GetTime();
     }
     total_ms = iohc_tx_last_total_ms();
   } else {
@@ -737,14 +752,15 @@ static void velux_transmit(const uint8_t *psdu, uint16_t psdu_len, bool lpm, uin
 
   g_tx_done_count++;
   const IohcTxDiag_t *d = iohc_tx_diag();
-  if (g_velux_tx_sched) {
-    printf("[VELUX-TX] done sched (count=%lu, total_ms=%lu, ok=%lu, err=%lu, pkts=%lu, "
-           "min_slack_us=%ld, late=%lu, timeouts=%lu, start_fail=%lu)\n",
+  if (g_velux_tx_mode != VELUX_TX_BUSY) {
+    printf("[VELUX-TX] done %s (count=%lu, total_ms=%lu, ok=%lu, err=%lu, pkts=%lu, "
+           "min_slack_us=%ld, late=%lu, timeouts=%lu, start_fail=%lu, isr_pumps=%lu)\n",
+           VELUX_TX_MODE_NAMES[g_velux_tx_mode],
            (unsigned long)g_tx_done_count, (unsigned long)total_ms,
            (unsigned long)d->ok_count, (unsigned long)d->err_count,
            (unsigned long)d->sched_packets, (long)d->min_slack_us,
            (unsigned long)d->late_count, (unsigned long)d->timeout_count,
-           (unsigned long)d->start_fail_count);
+           (unsigned long)d->start_fail_count, (unsigned long)d->isr_pumps);
   } else {
     printf("[VELUX-TX] done (count=%lu, total_ms=%lu, ok=%lu, err=%lu, bcn_us=%lu, cmd_us=%lu)\n",
            (unsigned long)g_tx_done_count, (unsigned long)total_ms,
@@ -1453,16 +1469,19 @@ void cli_velux(sl_cli_command_arg_t *args)
 
   if (strcmp(a0, "txmode") == 0) {
     if (a1 != NULL) {
-      if (strcmp(a1, "sched") == 0) {
-        g_velux_tx_sched = true;
-      } else if (strcmp(a1, "busy") == 0) {
-        g_velux_tx_sched = false;
-      } else {
-        velux_print_error("Usage: velux txmode [busy|sched]");
+      int m = -1;
+      for (int i = 0; i < 3; i++) {
+        if (strcmp(a1, VELUX_TX_MODE_NAMES[i]) == 0) {
+          m = i;
+        }
+      }
+      if (m < 0) {
+        velux_print_error("Usage: velux txmode [busy|sched|isr]");
         return;
       }
+      g_velux_tx_mode = (VeluxTxMode_t)m;
     }
-    printf("{\"event\":\"velux_txmode\",\"mode\":\"%s\"}\n", g_velux_tx_sched ? "sched" : "busy");
+    printf("{\"event\":\"velux_txmode\",\"mode\":\"%s\"}\n", VELUX_TX_MODE_NAMES[g_velux_tx_mode]);
     return;
   }
 

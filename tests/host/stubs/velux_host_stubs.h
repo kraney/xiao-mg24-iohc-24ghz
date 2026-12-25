@@ -95,6 +95,17 @@ uint16_t RAIL_WriteTxFifo(RAIL_Handle_t h, const uint8_t *data, uint16_t len, bo
 uint32_t RAIL_GetTime(void);
 RAIL_Status_t RAIL_StartTx(RAIL_Handle_t h, uint16_t ch, uint32_t opts, const void *sched);
 RAIL_RadioState_t RAIL_GetRadioState(RAIL_Handle_t h);
+struct RAIL_MultiTimer;
+typedef void (*RAIL_MultiTimerCallback_t)(struct RAIL_MultiTimer *tmr, RAIL_Time_t expected, void *cbArg);
+typedef struct RAIL_MultiTimer {
+  RAIL_Time_t expiry;
+  RAIL_MultiTimerCallback_t cb;
+  void *cbArg;
+  bool armed;
+} RAIL_MultiTimer_t;
+bool RAIL_ConfigMultiTimer(bool enable);
+RAIL_Status_t RAIL_SetMultiTimer(RAIL_MultiTimer_t *tmr, RAIL_Time_t t, RAIL_TimeMode_t mode,
+                                 RAIL_MultiTimerCallback_t cb, void *cbArg);
 RAIL_Status_t RAIL_StartScheduledTx(RAIL_Handle_t h, uint16_t ch, uint32_t opts,
                                     const RAIL_ScheduleTxConfig_t *cfg, const void *sched);
 RAIL_Status_t RAIL_ConfigData(RAIL_Handle_t h, const RAIL_DataConfig_t *cfg);
