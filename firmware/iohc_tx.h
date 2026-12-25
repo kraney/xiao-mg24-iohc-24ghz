@@ -46,6 +46,13 @@ uint32_t iohc_tx_last_total_ms(void);
 // every IOHC_PUMP_PERIOD_US; the caller only waits for !iohc_tx_busy().
 bool     iohc_tx_start_isr(const uint8_t *psdu, uint16_t psdu_len, bool lpm, uint32_t bursts);
 
+// Multiprotocol (DMP) builds: RAIL scheduler info (a RAIL_SchedulerInfo_t *)
+// passed to every RAIL_StartScheduledTx() of the scheduled engines, so the
+// whole transmission runs at one priority and cannot be preempted by a
+// lower-priority protocol mid-burst. NULL (the default) for single-protocol
+// RAIL, where it is ignored. The pointed-to struct must outlive the transmission.
+void     iohc_tx_set_scheduler_info(const void *rail_scheduler_info);
+
 // Counters from the most recent transmission (either engine)
 const IohcTxDiag_t *iohc_tx_diag(void);
 

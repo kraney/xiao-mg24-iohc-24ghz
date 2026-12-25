@@ -41,6 +41,12 @@ extern bool rxFifoManual;
 static const uint16_t IOHC_CHANNELS[3] = { 0, 5, 10 };
 
 static IohcTxDiag_t g_tx_diag;
+static const void *g_sched_info = NULL;   // RAIL_SchedulerInfo_t * (DMP only)
+
+void iohc_tx_set_scheduler_info(const void *rail_scheduler_info)
+{
+  g_sched_info = rail_scheduler_info;
+}
 // TX overrides: on-air SFD 0x56, and FCD0..3 without CRC generation so the
 // software CRC-16/KERMIT at the end of the PSDU is sent unmodified. Some RAIL
 // calls rewrite these registers, so they are re-applied before each step.
@@ -51,6 +57,18 @@ static inline void apply_tx_overrides(void)
   REG_FRC_FCD1 = 0x000040FF;
   REG_FRC_FCD2 = 0x000040FF;
   REG_FRC_FCD3 = 0x000040FF;
+}
+
+// Idle the radio only if it is doing something. In multiprotocol RAIL,
+// RAIL_Idle() also ends the scheduler transaction (it acts as a yield), so the
+// scheduled engine must not call it between packets while it holds the radio:
+// after a TX the radio is already idle, and an unconditional RAIL_Idle() would
+// hand the radio back to the other protocol before every packet.
+static void idle_if_needed(void)
+{
+  if (RAIL_GetRadioState(railHandle) != RAIL_RF_STATE_IDLE) {
+    RAIL_Idle(railHandle, RAIL_IDLE_ABORT, true);
+  }
 }
 
 // Transmit one frame (PHR + PSDU) starting exactly at t_target_us
@@ -157,7 +175,7 @@ static void tx_radio_setup(void)
   sl_gpio_set_pin_mode(&rf_sw_pw, SL_GPIO_MODE_PUSH_PULL, 1);
   sl_gpio_set_pin_mode(&rf_sw_sel, SL_GPIO_MODE_PUSH_PULL, 0);
 
-  RAIL_Idle(railHandle, RAIL_IDLE_ABORT, true);
+  idle_if_needed();
   railDataConfig.txMethod = PACKET_MODE;
   railDataConfig.rxMethod = PACKET_MODE;
   RAIL_ConfigData(railHandle, &railDataConfig);
@@ -306,7 +324,7 @@ static void sched_start_current(void)
   }
   uint32_t when = g_sched.origin + tick * 1000UL;
 
-  RAIL_Idle(railHandle, RAIL_IDLE_ABORT, true);
+  idle_if_needed();
   apply_tx_overrides();
   RAIL_SetFixedLength(railHandle, len);
   apply_tx_overrides();
@@ -324,7 +342,7 @@ static void sched_start_current(void)
   g_sched.sent_snap = counters.userTx;
   g_sched.fail_snap = failPackets;
   g_sched.when = when;
-  RAIL_Status_t st = RAIL_StartScheduledTx(railHandle, g_sched.ch, RAIL_TX_OPTION_REMOVE_CRC, &cfg, NULL);
+  RAIL_Status_t st = RAIL_StartScheduledTx(railHandle, g_sched.ch, RAIL_TX_OPTION_REMOVE_CRC, &cfg, g_sched_info);
   if (st == RAIL_STATUS_NO_ERROR) {
     g_sched.waiting = true;
   } else {
