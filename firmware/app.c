@@ -47,6 +47,7 @@ extern RAIL_DataConfig_t railDataConfig;
 extern bool rxFifoManual;
 
 static void velux_on_rx_valid_frame(const uint8_t *psdu, uint16_t len);
+static void velux_print_error(const char *msg);
 
 // -----------------------------------------------------------------------------
 // Configuration
@@ -693,6 +694,10 @@ static void velux_start_fifo_rx(void)
 
 static uint32_t g_tx_done_count = 0;
 
+// TX engine selection (not persisted): blocking busy-wait (default) or
+// radio-timer scheduled (`velux txmode sched`), for A/B testing
+static bool g_velux_tx_sched = false;
+
 // Transmit a PSDU via iohc_tx with serial logging, then restore continuous
 // 16-phase background RX so manual wall-switch presses keep the rolling
 // sequence counter synchronized after every command.
@@ -711,16 +716,41 @@ static void velux_transmit(const uint8_t *psdu, uint16_t psdu_len, bool lpm, uin
          (unsigned long)bursts, (unsigned int)psdu_len);
   print_hex_line(&w_rest[1], psdu_len);
 
-  uint32_t total_ms = iohc_tx_transmit(psdu, psdu_len, lpm, bursts);
+  uint32_t total_ms;
+  if (g_velux_tx_sched) {
+    // Scheduled engine, pumped in a tight loop: timing comes from the radio
+    // timer; this loop only keeps the next packet queued
+    if (!iohc_tx_start(psdu, psdu_len, lpm, bursts)) {
+      velux_print_error("TX engine busy");
+      velux_start_fifo_rx();
+      return;
+    }
+    while (iohc_tx_busy()) {
+      iohc_tx_pump();
+    }
+    total_ms = iohc_tx_last_total_ms();
+  } else {
+    total_ms = iohc_tx_transmit(psdu, psdu_len, lpm, bursts);
+  }
 
   velux_start_fifo_rx();
 
   g_tx_done_count++;
   const IohcTxDiag_t *d = iohc_tx_diag();
-  printf("[VELUX-TX] done (count=%lu, total_ms=%lu, ok=%lu, err=%lu, bcn_us=%lu, cmd_us=%lu)\n",
-         (unsigned long)g_tx_done_count, (unsigned long)total_ms,
-         (unsigned long)d->ok_count, (unsigned long)d->err_count,
-         (unsigned long)d->beacon_dur_us, (unsigned long)d->cmd_dur_us);
+  if (g_velux_tx_sched) {
+    printf("[VELUX-TX] done sched (count=%lu, total_ms=%lu, ok=%lu, err=%lu, pkts=%lu, "
+           "min_slack_us=%ld, late=%lu, timeouts=%lu, start_fail=%lu)\n",
+           (unsigned long)g_tx_done_count, (unsigned long)total_ms,
+           (unsigned long)d->ok_count, (unsigned long)d->err_count,
+           (unsigned long)d->sched_packets, (long)d->min_slack_us,
+           (unsigned long)d->late_count, (unsigned long)d->timeout_count,
+           (unsigned long)d->start_fail_count);
+  } else {
+    printf("[VELUX-TX] done (count=%lu, total_ms=%lu, ok=%lu, err=%lu, bcn_us=%lu, cmd_us=%lu)\n",
+           (unsigned long)g_tx_done_count, (unsigned long)total_ms,
+           (unsigned long)d->ok_count, (unsigned long)d->err_count,
+           (unsigned long)d->beacon_dur_us, (unsigned long)d->cmd_dur_us);
+  }
 }
 
 
@@ -1421,6 +1451,21 @@ void cli_velux(sl_cli_command_arg_t *args)
     return;
   }
 
+  if (strcmp(a0, "txmode") == 0) {
+    if (a1 != NULL) {
+      if (strcmp(a1, "sched") == 0) {
+        g_velux_tx_sched = true;
+      } else if (strcmp(a1, "busy") == 0) {
+        g_velux_tx_sched = false;
+      } else {
+        velux_print_error("Usage: velux txmode [busy|sched]");
+        return;
+      }
+    }
+    printf("{\"event\":\"velux_txmode\",\"mode\":\"%s\"}\n", g_velux_tx_sched ? "sched" : "busy");
+    return;
+  }
+
   if (strcmp(a0, "sniff") == 0) {
     if (a1 != NULL && strcmp(a1, "stop") == 0) {
       g_sniff_mode = false;
@@ -1533,7 +1578,7 @@ void cli_velux(sl_cli_command_arg_t *args)
   } else if (strcmp(cmd, "pair_tx") == 0) {
     velux_handle_pair_tx_arg(dev, val, NULL);
   } else {
-    velux_print_error("Unknown command. Use open|close|stop|vent|pos|status|pair|pair_tx|setseq|setkey|set_transfer_key|reset_nvm|stop_pair|sniff");
+    velux_print_error("Unknown command. Use open|close|stop|vent|pos|status|pair|pair_tx|setseq|setkey|set_transfer_key|reset_nvm|stop_pair|sniff|txmode");
   }
 }
 

@@ -63,6 +63,15 @@ typedef struct {
   RAIL_RadioState_t error;
 } RAIL_StateTransitions_t;
 
+typedef uint32_t RAIL_Time_t;
+typedef enum { RAIL_TIME_ABSOLUTE = 0, RAIL_TIME_DELAY = 1 } RAIL_TimeMode_t;
+typedef enum { RAIL_SCHEDULED_TX_DURING_RX_POSTPONE_TX = 0 } RAIL_ScheduledTxDuringRx_t;
+typedef struct {
+  RAIL_Time_t when;
+  RAIL_TimeMode_t mode;
+  RAIL_ScheduledTxDuringRx_t txDuringRx;
+} RAIL_ScheduleTxConfig_t;
+
 typedef void *RAIL_RxPacketHandle_t;
 #define RAIL_RX_PACKET_HANDLE_INVALID          ((RAIL_RxPacketHandle_t)0)
 #define RAIL_RX_PACKET_HANDLE_OLDEST_COMPLETE  ((RAIL_RxPacketHandle_t)2)
@@ -86,6 +95,8 @@ uint16_t RAIL_WriteTxFifo(RAIL_Handle_t h, const uint8_t *data, uint16_t len, bo
 uint32_t RAIL_GetTime(void);
 RAIL_Status_t RAIL_StartTx(RAIL_Handle_t h, uint16_t ch, uint32_t opts, const void *sched);
 RAIL_RadioState_t RAIL_GetRadioState(RAIL_Handle_t h);
+RAIL_Status_t RAIL_StartScheduledTx(RAIL_Handle_t h, uint16_t ch, uint32_t opts,
+                                    const RAIL_ScheduleTxConfig_t *cfg, const void *sched);
 RAIL_Status_t RAIL_ConfigData(RAIL_Handle_t h, const RAIL_DataConfig_t *cfg);
 RAIL_Status_t RAIL_ConfigSyncWords(RAIL_Handle_t h, const RAIL_SyncWordConfig_t *cfg);
 RAIL_Status_t RAIL_SetTxPowerDbm(RAIL_Handle_t h, int16_t ddbm);
@@ -110,6 +121,9 @@ extern uint32_t logLevel;
 extern int32_t rxFreqOffset;
 extern RAIL_DataConfig_t railDataConfig;
 extern bool rxFifoManual;
+typedef struct { uint32_t userTx; } Counters_t;   // RAILtest: only the field we use
+extern Counters_t counters;
+extern volatile uint32_t failPackets;
 
 // ---------------------------------------------------------------- registers / flash
 extern volatile uint32_t fake_reg_fcd[4];

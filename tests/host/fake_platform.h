@@ -24,6 +24,8 @@ extern uint8_t g_pkt[256];
 extern uint16_t g_pkt_len;
 extern bool g_pkt_pending;
 extern bool g_rx_active;
+extern int fake_sched_fail_every;
+extern unsigned fake_sched_calls;
 
 void fake_reset(void);
 #endif

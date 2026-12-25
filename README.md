@@ -212,6 +212,7 @@ You can also interact with the XIAO MG24 directly over any serial terminal (`scr
 | `velux stop_pair` | Cancel pairing mode |
 | `velux sniff [0\|5\|10\|2425\|2450\|2475]` | Passive full-burst capture on one channel: one timestamped, decoded report per transmission (beacon runs folded, frames labelled `KEY-XFER` / `STAGE1` / `STAGE2`). Never pairs or writes flash |
 | `velux sniff stop` | End sniffing and return to normal background RX |
+| `velux txmode [busy\|sched]` | Select the TX engine (not persisted): `busy` = CPU busy-wait timing (default), `sched` = each packet started by the radio timer (`RAIL_StartScheduledTx`), experimental; its `done` line reports scheduling slack |
 | `velux <blind\|skylight> open` | Open (`0x00` / HA `100%`) |
 | `velux <blind\|skylight> close` | Close (`0xC8` / HA `0%`) |
 | `velux <blind\|skylight> stop` | Stop (`0xD2`) |

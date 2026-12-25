@@ -16,6 +16,10 @@ volatile uint32_t packetsHeld;
 uint32_t logLevel = 0xFFFFFFFFU;
 int32_t rxFreqOffset;
 RAIL_DataConfig_t railDataConfig;
+Counters_t counters;
+volatile uint32_t failPackets;
+int fake_sched_fail_every;   // >0: every Nth scheduled TX reports failure
+unsigned fake_sched_calls;
 volatile uint32_t fake_reg_fcd[4];
 volatile uint32_t fake_reg_modem_ctrl1, fake_reg_sync0, fake_reg_sync1, fake_reg_timing;
 
@@ -50,6 +54,10 @@ void fake_reset(void)
   railDataConfig.txMethod = PACKET_MODE;
   railDataConfig.rxMethod = PACKET_MODE;
   rxFifoManual = false;
+  counters.userTx = 0;
+  failPackets = 0;
+  fake_sched_fail_every = 0;
+  fake_sched_calls = 0;
 }
 
 // ---- flash (NOR semantics: erase -> 0xFF, programming only clears bits)
@@ -132,6 +140,37 @@ RAIL_Status_t RAIL_StartTx(RAIL_Handle_t h, uint16_t ch, uint32_t opts, const vo
   r->sync0 = fake_reg_sync0;
   r->fcd0 = fake_reg_fcd[0];
   g_tx_state_calls = 2;   // report "TX" for the next two state queries
+  return 0;
+}
+
+// Scheduled TX: the packet "goes out" at its slot (or now, if the slot has
+// passed), the clock advances by a beacon-ish airtime, and RAILtest's
+// counters are bumped the way its event handler would.
+RAIL_Status_t RAIL_StartScheduledTx(RAIL_Handle_t h, uint16_t ch, uint32_t opts,
+                                    const RAIL_ScheduleTxConfig_t *cfg, const void *s)
+{
+  (void)h; (void)s;
+  g_rx_active = false;
+  if (!(opts & RAIL_TX_OPTION_REMOVE_CRC) || cfg->mode != RAIL_TIME_ABSOLUTE || g_tx_n >= FAKE_TX_MAX) {
+    abort();
+  }
+  fake_sched_calls++;
+  if ((int32_t)(cfg->when - g_now) > 0) {
+    g_now = cfg->when;
+  }
+  if (fake_sched_fail_every > 0 && (fake_sched_calls % (unsigned)fake_sched_fail_every) == 0U) {
+    failPackets++;
+    return 0;
+  }
+  TxRec *r = &g_tx[g_tx_n++];
+  r->ch = ch;
+  r->t = g_now;
+  r->len = g_txfifo_len;
+  memcpy(r->data, g_txfifo, g_txfifo_len);
+  r->sync0 = fake_reg_sync0;
+  r->fcd0 = fake_reg_fcd[0];
+  g_now += 400;
+  counters.userTx++;
   return 0;
 }
 

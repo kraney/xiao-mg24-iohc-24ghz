@@ -1012,6 +1012,94 @@ static void test_pair_tx_dst_override(void)
 }
 
 // =============================================================================
+// Tests: scheduled TX engine (velux txmode sched)
+// =============================================================================
+static void test_tx_sched_matches_blocking(void)
+{
+  g_test = "tx_sched";
+  fresh_device();
+  pair_blind_via_setkey();
+
+  out_clear();
+  cli(2, "txmode", "sched");
+  CHECK_OUT("\"event\":\"velux_txmode\",\"mode\":\"sched\"");
+  g_tx_n = 0;
+  out_clear();
+  cli(2, "blind", "close");
+
+  // Same frames, channels, overrides and 1000 us grid as the blocking engine
+  uint8_t s1[30], s2[28];
+  velux_build_30b_frame(0, TEST_ADDR, TEST_KEY, 0x1234, s1);
+  velux_build_28b_frame(TEST_ADDR, TEST_KEY, 0x1235, 0xC8, s2);
+  CHECK_EQ(g_tx_n, 3 * 36 + 3 * 135);
+  static const uint16_t expected_ch[3] = { 0, 5, 10 };
+  int idx = 0;
+  for (int b = 0; b < 3; b++) {
+    idx = check_subburst(idx, false, expected_ch[b], s1, 30);
+  }
+  for (int b = 0; b < 3; b++) {
+    idx = check_subburst(idx, true, expected_ch[b], s2, 28);
+  }
+  // Channel repetitions are separated by the 15 ms pause (+0.5 ms lead)
+  CHECK((int32_t)(g_tx[36].t - g_tx[35].t) >= 15000);
+
+  CHECK_OUT("[VELUX-TX] done sched");
+  CHECK_OUT("ok=108, err=0, pkts=108");
+  CHECK_OUT("ok=405, err=0, pkts=405");
+  CHECK_OUT("late=0, timeouts=0, start_fail=0");
+  CHECK(!iohc_tx_busy());
+  CHECK(g_rx_active);
+  CHECK_EQ(railDataConfig.rxMethod, FIFO_MODE);
+  CHECK_EQ(g_velux_nvm.blind_seq, 0x1236);
+
+  // Pair frames go through the same engine
+  cli(2, "set_transfer_key", TEST_TK_HEX);
+  g_tx_n = 0;
+  cli(2, "pair_tx", "blind");
+  CHECK_EQ(g_tx_n, 3 * 36 + 3 * 135);
+  CHECK_EQ(g_tx[8].len, 35);
+  CHECK_EQ(g_tx[8].data[1 + 6], 0x02);
+  CHECK_EQ(g_tx[8].data[1 + 7], 0xbf);
+
+  // Busy engine refuses a second start
+  uint8_t dummy[28];
+  memcpy(dummy, s2, sizeof(dummy));
+  CHECK(iohc_tx_start(dummy, sizeof(dummy), true, 1));
+  CHECK(!iohc_tx_start(dummy, sizeof(dummy), true, 1));
+  while (iohc_tx_busy()) {
+    iohc_tx_pump();
+  }
+  CHECK(!iohc_tx_start(dummy, 9, true, 1));   // length check
+
+  out_clear();
+  cli(2, "txmode", "busy");
+  CHECK_OUT("\"mode\":\"busy\"");
+  out_clear();
+  cli(2, "txmode", "fast");
+  CHECK_OUT("Usage: velux txmode");
+}
+
+static void test_tx_sched_failures_counted(void)
+{
+  g_test = "tx_sched_fail";
+  fresh_device();
+  pair_blind_via_setkey();
+  cli(2, "txmode", "sched");
+  fake_sched_fail_every = 10;
+  g_tx_n = 0;
+  out_clear();
+  cli(2, "blind", "close");
+  fake_sched_fail_every = 0;
+  // Every 10th packet "failed": the engine moves on and reports it
+  int total = 3 * 36 + 3 * 135;
+  CHECK_EQ(g_tx_n, total - total / 10);
+  CHECK(!iohc_tx_busy());
+  CHECK(!strstr(g_out, "err=0, pkts"));
+  CHECK_OUT("late=0, timeouts=0");
+  cli(2, "txmode", "busy");
+}
+
+// =============================================================================
 int main(void)
 {
   test_crc();
@@ -1033,6 +1121,8 @@ int main(void)
   test_cli();
   test_sniff();
   test_pair_tx_dst_override();
+  test_tx_sched_matches_blocking();
+  test_tx_sched_failures_counted();
 
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
