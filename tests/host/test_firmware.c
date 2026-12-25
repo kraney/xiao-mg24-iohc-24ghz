@@ -1,5 +1,5 @@
 /*
- * Host unit tests for firmware/app.c
+ * Host unit tests for firmware/app.c, iohc_frame.c and iohc_tx.c
  *
  * Builds the real firmware source against a fake radio / flash / CLI layer
  * (stubs/velux_host_stubs.h). All keys and addresses are synthetic.
@@ -31,6 +31,8 @@ static int test_printf(const char *fmt, ...)
   return n;
 }
 #define printf test_printf
+#include "iohc_frame.c"
+#include "iohc_tx.c"
 #include "app.c"
 #undef printf
 
@@ -123,7 +125,7 @@ static void run_loop(uint32_t us)
 
 static void append_crc(uint8_t *psdu, uint16_t len_with_crc)
 {
-  uint16_t crc = kermit_crc16(psdu, (uint16_t)(len_with_crc - 2));
+  uint16_t crc = iohc_crc16_kermit(psdu, (uint16_t)(len_with_crc - 2));
   psdu[len_with_crc - 2] = (uint8_t)(crc & 0xFF);
   psdu[len_with_crc - 1] = (uint8_t)(crc >> 8);
 }
@@ -189,7 +191,7 @@ static void make_key_transfer_frame_dev(int dev, uint8_t out[34], const uint8_t 
     memcpy(&iv[i], addr, 3);
   }
   iv[15] = addr[0];
-  aes128_ecb_encrypt(TEST_TK, iv, ks);
+  iohc_aes128_ecb_encrypt(TEST_TK, iv, ks);
   const uint8_t hdr[8] = {
     0x01, 0x69, 0x6f, 0xfc, 0x00, 0x00,
     (uint8_t)((dev == 0) ? 0x00 : 0x01),
@@ -220,10 +222,10 @@ static void make_key_transfer_frame(uint8_t out[34], const uint8_t addr[3],
 static void test_crc(void)
 {
   g_test = "crc16";
-  CHECK_EQ(kermit_crc16((const uint8_t *)"123456789", 9), 0x2189);
+  CHECK_EQ(iohc_crc16_kermit((const uint8_t *)"123456789", 9), 0x2189);
   uint8_t buf[11] = "123456789";
   append_crc(buf, 11);
-  CHECK_EQ(kermit_crc16(buf, 11), 0);
+  CHECK_EQ(iohc_crc16_kermit(buf, 11), 0);
 }
 
 static void test_nibble_map(void)
@@ -269,7 +271,7 @@ static void test_frames_golden(void)
     velux_build_28b_frame(TEST_ADDR, TEST_KEY, 0x1235, v28[i].main0, f28);
     hex2bin(v28[i].hex, exp, 28);
     CHECK_MEM(f28, exp, 28);
-    CHECK_EQ(kermit_crc16(f28, 28), 0);
+    CHECK_EQ(iohc_crc16_kermit(f28, 28), 0);
   }
 }
 
@@ -988,7 +990,7 @@ static void test_pair_tx_dst_override(void)
     if (g_tx[i].len == 35 && g_tx[i].data[0] == 0x22) {
       CHECK_EQ(g_tx[i].data[1 + 6], 0x00);
       CHECK_EQ(g_tx[i].data[1 + 7], 0x7f);
-      CHECK_EQ(kermit_crc16(&g_tx[i].data[1], 34), 0);
+      CHECK_EQ(iohc_crc16_kermit(&g_tx[i].data[1], 34), 0);
       found++;
     }
   }

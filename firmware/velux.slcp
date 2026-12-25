@@ -16,10 +16,15 @@ quality: production
 source:
 - {path: main.c}
 - {path: app.c}
+- {path: iohc_frame.c}
+- {path: iohc_tx.c}
 include:
 - path: .
   file_list:
   - {path: app.h}
+  - {path: iohc_frame.h}
+  - {path: iohc_tx.h}
+  - {path: iohc_regs.h}
 sdk: {id: simplicity_sdk, version: 2025.6.3}
 toolchain_settings:
 - {value: debug, option: optimize}
